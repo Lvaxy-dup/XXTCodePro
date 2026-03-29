@@ -27,13 +27,11 @@ export async function GET(
   try {
     const client = new ChaoxingClient(cookie);
 
-    // First get enc/openc from middle page
-    const { enc, openc } = await client.getEncParams(courseId, clazzId, cpi);
+    // getWorkList handles the full navigation chain internally:
+    // middle page → mooc2 student page → work list
+    const works = await client.getWorkList(courseId, clazzId, cpi, "", "", "");
 
-    // Then get work list
-    const works = await client.getWorkList(courseId, clazzId, cpi, enc, openc);
-
-    return NextResponse.json({ works, enc, openc });
+    return NextResponse.json({ works });
   } catch (e: any) {
     return NextResponse.json({ error: e.message }, { status: 500 });
   }

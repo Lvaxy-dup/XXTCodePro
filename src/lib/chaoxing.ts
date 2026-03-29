@@ -21,8 +21,9 @@ export interface WorkItem {
   workId: string;
   workAnswerId: string;
   title: string;
-  status: string; // 待做 / 已完成 / 已过期
+  status: string; // 待做 / 已完成 / 已过期 / 未交
   deadline: string;
+  taskUrl: string; // full URL to the task page (mooc2 flow)
 }
 
 export interface Question {
@@ -71,6 +72,7 @@ export interface RunResult {
 export interface EncParams {
   enc: string;
   openc: string;
+  stuenc: string; // enc for mooc2 student page
 }
 
 // ─── Client ──────────────────────────────────────────────────────────
@@ -115,7 +117,9 @@ export class ChaoxingClient {
       const clazzId = $el.attr("clazzid") || "";
       const cpi = $el.attr("personid") || "";
       const courseName = $el.find("span.course-name").attr("title") || "";
-      const teacherName = $el.find("p.line2").attr("title") || "";
+      // The last p.line2 (without .margint10) is the teacher; the one with .margint10 is the school
+      const $teacherP = $el.find("p.line2:not(.margint10)");
+      const teacherName = $teacherP.last().attr("title") || $teacherP.last().text().trim() || "";
 
       if (courseId) {
         courses.push({ courseId, clazzId, cpi, courseName, teacherName });
@@ -144,57 +148,113 @@ export class ChaoxingClient {
 
     const html = await res.text();
 
-    // Extract enc and openc from the page content (usually in JS or links)
     let enc = "";
     let openc = "";
+    let stuenc = "";
 
-    // Try to find in getAllWork links
+    // Extract enc and openc from getAllWork links
     const encMatch = html.match(/[&?]enc=([a-f0-9]+)/);
     if (encMatch) enc = encMatch[1];
 
     const opencMatch = html.match(/[&?]openc=([a-f0-9]+)/);
     if (opencMatch) openc = opencMatch[1];
 
-    // Also try from script variables
+    // Extract stuenc from mooc2 student page URL
+    // Pattern: mooc2-ans/mycourse/stu?...&enc=XXXX or similar mooc2 links
+    const stuencMatch = html.match(/mooc2[^"']*[&?]enc=([a-f0-9]+)/);
+    if (stuencMatch) stuenc = stuencMatch[1];
+
+    // Fallback: try from script variables
     if (!enc) {
       const encVarMatch = html.match(/enc\s*[=:]\s*["']([a-f0-9]+)["']/);
       if (encVarMatch) enc = encVarMatch[1];
     }
-    if (!openc) {
-      const opencVarMatch = html.match(/openc\s*[=:]\s*["']([a-f0-9]+)["']/);
-      if (opencVarMatch) openc = opencVarMatch[1];
-    }
 
-    return { enc, openc };
+    // If stuenc not found, use enc as fallback
+    if (!stuenc) stuenc = enc;
+
+    return { enc, openc, stuenc };
   }
 
-  /** 2. 获取作业列表 */
+  /** 2. 获取作业列表 (mooc2 flow: middle page 302 → mooc2 student page → work list) */
   async getWorkList(
     courseId: string,
     clazzId: string,
     cpi: string,
-    enc: string,
-    openc: string
+    _enc: string,
+    _openc: string,
+    _stuenc: string = ""
   ): Promise<WorkItem[]> {
-    const params = new URLSearchParams({
-      classId: clazzId,
-      courseId,
-      isdisplaytable: "2",
-      mooc: "1",
-      ut: "s",
-      enc,
-      cpi,
-      openc,
-    });
-
-    const url = `https://mooc1-2.chaoxing.com/mooc-ans/work/getAllWork?${params}`;
-
-    const res = await fetch(url, {
+    // Step 1: Fetch stucoursemiddle with redirect:manual to get the 302 Location
+    // The Location header contains the mooc2 student page URL with enc (= stuenc)
+    const middleUrl = `https://mooc1-1.chaoxing.com/mooc-ans/visit/stucoursemiddle?courseid=${courseId}&clazzid=${clazzId}&vc=1&cpi=${cpi}&ismooc2=1&v=2`;
+    const middleRes = await fetch(middleUrl, {
       method: "GET",
       headers: this.headers({
         Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        Referer: `https://mooc1-1.chaoxing.com/mooc-ans/visit/stucoursemiddle?courseid=${courseId}&clazzid=${clazzId}`,
-        Host: "mooc1-2.chaoxing.com",
+        Referer: "https://mooc1-1.chaoxing.com/mooc-ans/visit/interaction",
+      }),
+      redirect: "manual",
+    });
+
+    // Extract stuenc from the 302 Location header
+    let stuenc = "";
+    let stuPageUrl = "";
+    const location = middleRes.headers.get("location") || "";
+
+    if (middleRes.status >= 300 && middleRes.status < 400 && location) {
+      stuPageUrl = location.startsWith("http") ? location : `https://mooc1-1.chaoxing.com${location}`;
+      const encMatch = stuPageUrl.match(/[&?]enc=([a-f0-9]+)/);
+      if (encMatch) stuenc = encMatch[1];
+    }
+
+    // Fallback: if not a redirect, try parsing the HTML for enc
+    if (!stuenc) {
+      const middleHtml = await middleRes.text();
+      const encMatch = middleHtml.match(/[&?]enc=([a-f0-9]+)/);
+      if (encMatch) stuenc = encMatch[1];
+    }
+
+    if (!stuenc) {
+      console.error("[getWorkList] Failed to extract stuenc from middle page");
+      return [];
+    }
+
+    // Step 2: Fetch student page (pageHeader=-1) and extract workEnc from hidden field
+    if (!stuPageUrl) {
+      stuPageUrl = `https://mooc2-ans.chaoxing.com/mooc2-ans/mycourse/stu?courseid=${courseId}&clazzid=${clazzId}&cpi=${cpi}&enc=${stuenc}&t=${Date.now()}&pageHeader=-1&v=2&hideHead=0`;
+    }
+
+    const stuRes = await fetch(stuPageUrl, {
+      method: "GET",
+      headers: this.headers({
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        Referer: middleUrl,
+      }),
+      redirect: "follow",
+    });
+    const stuHtml = await stuRes.text();
+
+    // Extract workEnc from hidden input: <input ... name="workEnc" value="xxx" />
+    const workEncMatch = stuHtml.match(/name=["']workEnc["'][^>]*value=["']([a-f0-9]+)["']/);
+    const workEnc = workEncMatch?.[1] || "";
+
+    if (!workEnc) {
+      // Try reverse order: value before name
+      const altMatch = stuHtml.match(/value=["']([a-f0-9]{32})["'][^>]*name=["']workEnc["']/);
+      if (!altMatch) return [];
+    }
+
+    const finalWorkEnc = workEnc || stuenc;
+    const t = Date.now().toString();
+    const workListUrl = `https://mooc1.chaoxing.com/mooc2/work/list?courseId=${courseId}&classId=${clazzId}&cpi=${cpi}&ut=s&t=${t}&stuenc=${stuenc}&enc=${finalWorkEnc}`;
+
+    // Step 3: Fetch the work list
+    const res = await fetch(workListUrl, {
+      method: "GET",
+      headers: this.headers({
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        Referer: stuPageUrl,
       }),
       redirect: "follow",
     });
@@ -203,71 +263,43 @@ export class ChaoxingClient {
     const $ = cheerio.load(html);
     const works: WorkItem[] = [];
 
-    $("li").each((_, el) => {
+    // New mooc2 format: each <li> has data="taskUrl"
+    $(".bottomList ul li[data]").each((_, el) => {
       const $el = $(el);
-      const $link = $el.find("a.inspectTask");
-      if (!$link.length) return;
+      const taskUrl = $el.attr("data") || "";
+      if (!taskUrl) return;
 
-      const workId = $link.attr("data") || "";
-      const workAnswerId = $link.attr("data2") || "";
-      const title = $link.attr("title") || $link.text().trim();
+      // Parse workId, answerId from the task URL
+      const urlObj = new URL(taskUrl, "https://mooc1.chaoxing.com");
+      const workId = urlObj.searchParams.get("workId") || "";
+      const workAnswerId = urlObj.searchParams.get("answerId") || "0";
 
-      // Parse status
-      let status = "待做";
-      const statusText = $el.find("strong").text().trim();
-      if (statusText) status = statusText;
-      // Also check for completed/expired classes
-      if ($el.find(".Completed").length || $el.hasClass("done")) {
-        status = "已完成";
-      }
+      const title = $el.find("p.overHidden2").text().trim();
+      const status = $el.find("p.status").text().trim() || "未交";
 
-      // Parse deadline
+      // Parse remaining time text as deadline hint
       let deadline = "";
-      const deadlineText = $el.text();
-      const deadlineMatch = deadlineText.match(
-        /(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2})/
-      );
-      if (deadlineMatch) deadline = deadlineMatch[1];
+      const timeText = $el.find(".time").text().trim();
+      if (timeText) deadline = timeText.replace(/^.*?剩余/, "剩余");
 
       if (workId) {
-        works.push({ workId, workAnswerId, title, status, deadline });
+        works.push({ workId, workAnswerId, title, status, deadline, taskUrl });
       }
     });
 
     return works;
   }
 
-  /** 3. 获取题目详情 */
+  /** 3. 获取题目详情 (via task URL → dowork redirect) */
   async getWorkDetail(
-    courseId: string,
-    clazzId: string,
-    workId: string,
-    workAnswerId: string,
-    cpi: string,
-    enc: string,
-    openc: string
+    taskUrl: string
   ): Promise<WorkDetail> {
-    const params = new URLSearchParams({
-      courseId,
-      classId: clazzId,
-      workId,
-      workAnswerId,
-      isdisplaytable: "2",
-      mooc: "1",
-      enc,
-      workSystem: "0",
-      cpi,
-      openc,
-    });
-
-    const url = `https://mooc1-2.chaoxing.com/mooc-ans/work/doHomeWorkNew?${params}`;
-
-    const res = await fetch(url, {
+    // The task URL redirects to /mooc2/work/dowork with standardEnc
+    const res = await fetch(taskUrl, {
       method: "GET",
       headers: this.headers({
         Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        Referer: `https://mooc1-2.chaoxing.com/mooc-ans/work/getAllWork?classId=${clazzId}&courseId=${courseId}`,
-        Host: "mooc1-2.chaoxing.com",
+        Host: new URL(taskUrl).host,
       }),
       redirect: "follow",
     });
@@ -275,51 +307,84 @@ export class ChaoxingClient {
     const html = await res.text();
     const $ = cheerio.load(html);
 
-    // Parse hidden fields
+    // Parse hidden fields (works for both old and new format)
     const hiddenFields = {
-      enc_work: $('input[name="enc_work"]').val() as string || "",
-      totalQuestionNum: $('input[name="totalQuestionNum"]').val() as string || "",
-      standardEnc: $('input[name="standardEnc"]').val() as string || "",
-      workRelationId: $('input[name="workRelationId"]').val() as string || "",
-      workLibraryId: $('input[name="workLibraryId"]').val() as string || "",
-      knowledgeid: $('input[name="knowledgeid"]').val() as string || "0",
-      randomOptions: $('input[name="randomOptions"]').val() as string || "false",
+      enc_work: ($('#enc_work').val() || $('input[name="enc_work"]').val()) as string || "",
+      totalQuestionNum: ($('#totalQuestionNum').val() || $('input[name="totalQuestionNum"]').val()) as string || "",
+      standardEnc: ($('#standardEnc').val() || $('input[name="standardEnc"]').val()) as string || "",
+      workRelationId: ($('#workId').val() || $('input[name="workRelationId"]').val()) as string || "",
+      workLibraryId: "",
+      knowledgeid: ($('#knowledgeId').val() || $('input[name="knowledgeid"]').val()) as string || "0",
+      randomOptions: ($('#randomOptions').val() || $('input[name="randomOptions"]').val()) as string || "false",
     };
 
-    // Parse questions
+    // workLibraryId is embedded in JS: data.workLibraryId = "XXX"
+    const wlMatch = html.match(/workLibraryId\s*[=:]\s*["']([a-f0-9-]+)["']/);
+    if (wlMatch) hiddenFields.workLibraryId = wlMatch[1];
+    // Fallback: try hidden input
+    if (!hiddenFields.workLibraryId) {
+      hiddenFields.workLibraryId = ($('#workLibraryId').val() || $('input[name="workLibraryId"]').val()) as string || "";
+    }
+
+    // Parse questions — handle both formats:
+    // Old: div.TiMu[data] with .Zy_TItle
+    // New: div.questionLi.singleQuesId[data] with h3.mark_name
     const questions: Question[] = [];
 
-    $("div.TiMu").each((_, el) => {
+    // Select question containers (both old and new)
+    const questionEls = $("div.singleQuesId[data]");
+
+    questionEls.each((_, el) => {
       const $q = $(el);
       const quesId = $q.attr("data") || "";
+      if (!quesId) return;
 
-      // Determine question type from answer type input
-      const answerTypeVal = $q.find(`input[name="answertype${quesId}"]`).val() as string;
+      // Determine question type
+      const answerTypeVal = $(`input[name="answertype${quesId}"]`).val() as string;
       const type = answerTypeVal ? parseInt(answerTypeVal, 10) : 17;
 
-      // Get question title HTML
-      const titleHtml = $q.find(".Zy_TItle").html() || "";
+      // Get question title HTML (try both formats)
+      let titleHtml = $q.find(".Zy_TItle").html() || "";
+      if (!titleHtml) {
+        titleHtml = $q.find("h3.mark_name").html() || "";
+      }
 
-      // Parse language options for programming questions
+      // Parse language options from JS: languages.push({ "codenum": "22", "codeName": "Python 3.12.12", ... })
       const languageOptions: { code: string; name: string }[] = [];
+
+      // Try select element first (old format)
       $q.find("select#languageSelect option, select[id*=language] option").each(
         (_, opt) => {
           const $opt = $(opt);
-          languageOptions.push({
-            code: $opt.attr("value") || "",
-            name: $opt.text().trim(),
-          });
+          const val = $opt.attr("value") || "";
+          if (val && val !== "-1") {
+            languageOptions.push({ code: val, name: $opt.text().trim() });
+          }
         }
       );
 
-      // Also check global languageSelect
+      // If no select options found, parse from JS
+      if (languageOptions.length === 0) {
+        // Find the script block for this question's procedural section
+        const regex = /"codenum"\s*:\s*"(\d+)"\s*,\s*"codeName"\s*:\s*"([^"]+)"/g;
+        let match;
+        while ((match = regex.exec(html)) !== null) {
+          const code = match[1];
+          const name = match[2];
+          if (code !== "-1" && !languageOptions.find(l => l.code === code)) {
+            languageOptions.push({ code, name });
+          }
+        }
+      }
+
+      // Also try global languageSelect (old format)
       if (languageOptions.length === 0) {
         $("#languageSelect option").each((_, opt) => {
           const $opt = $(opt);
-          languageOptions.push({
-            code: $opt.attr("value") || "",
-            name: $opt.text().trim(),
-          });
+          const val = $opt.attr("value") || "";
+          if (val && val !== "-1") {
+            languageOptions.push({ code: val, name: $opt.text().trim() });
+          }
         });
       }
 

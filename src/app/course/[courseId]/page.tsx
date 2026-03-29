@@ -17,6 +17,7 @@ interface WorkItem {
   title: string
   status: string
   deadline: string
+  taskUrl: string
 }
 
 export default function CourseWorksPageWrapper() {
@@ -42,8 +43,6 @@ function CourseWorksPage() {
   const courseName = searchParams.get("name") || "课程"
 
   const [works, setWorks] = useState<WorkItem[]>([])
-  const [enc, setEnc] = useState("")
-  const [openc, setOpenc] = useState("")
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
 
@@ -62,8 +61,6 @@ function CourseWorksPage() {
         setError(data.error)
       } else {
         setWorks(data.works || [])
-        setEnc(data.enc || "")
-        setOpenc(data.openc || "")
       }
     } catch {
       setError("网络错误，请重试")
@@ -78,19 +75,19 @@ function CourseWorksPage() {
 
   const handleWorkClick = (work: WorkItem) => {
     const qs = new URLSearchParams({
+      taskUrl: work.taskUrl,
+      title: work.title,
       courseId,
       classId: clazzId,
-      workAnswerId: work.workAnswerId,
       cpi,
-      enc,
-      openc,
-      title: work.title,
+      workAnswerId: work.workAnswerId,
     })
     router.push(`/work/${work.workId}?${qs}`)
   }
 
   const statusConfig: Record<string, { icon: React.ReactNode; color: string }> = {
     "待做": { icon: <Clock className="h-3.5 w-3.5" />, color: "text-yellow-600 bg-yellow-50 border-yellow-200 dark:bg-yellow-950/20" },
+    "未交": { icon: <Clock className="h-3.5 w-3.5" />, color: "text-yellow-600 bg-yellow-50 border-yellow-200 dark:bg-yellow-950/20" },
     "已完成": { icon: <CheckCircle2 className="h-3.5 w-3.5" />, color: "text-green-600 bg-green-50 border-green-200 dark:bg-green-950/20" },
     "已过期": { icon: <AlertCircle className="h-3.5 w-3.5" />, color: "text-red-600 bg-red-50 border-red-200 dark:bg-red-950/20" },
   }

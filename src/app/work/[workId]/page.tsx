@@ -46,12 +46,11 @@ function WorkPage() {
   const router = useRouter()
 
   const workId = params.workId as string
+  const taskUrl = searchParams.get("taskUrl") || ""
   const courseId = searchParams.get("courseId") || ""
   const classId = searchParams.get("classId") || ""
   const workAnswerId = searchParams.get("workAnswerId") || ""
   const cpi = searchParams.get("cpi") || ""
-  const enc = searchParams.get("enc") || ""
-  const openc = searchParams.get("openc") || ""
   const workTitle = searchParams.get("title") || "作业"
 
   const [detail, setDetail] = useState<WorkDetail | null>(null)
@@ -59,12 +58,11 @@ function WorkPage() {
   const [error, setError] = useState("")
 
   const fetchDetail = useCallback(async () => {
+    if (!taskUrl) return
     setLoading(true)
     setError("")
     try {
-      const qs = new URLSearchParams({
-        courseId, classId, workId, workAnswerId, cpi, enc, openc,
-      })
+      const qs = new URLSearchParams({ taskUrl })
       const res = await fetch(`/api/works/detail?${qs}`)
       if (res.status === 401) {
         router.push("/")
@@ -81,12 +79,10 @@ function WorkPage() {
     } finally {
       setLoading(false)
     }
-  }, [courseId, classId, workId, workAnswerId, cpi, enc, openc, router])
+  }, [taskUrl, router])
 
   useEffect(() => {
-    if (courseId && classId && workId && workAnswerId) {
-      fetchDetail()
-    }
+    fetchDetail()
   }, [fetchDetail])
 
   return (
