@@ -1,6 +1,5 @@
 import { cookies } from "next/headers";
-
-const COOKIE_KEY = "xxt_chaoxing_cookie";
+import { COOKIE_KEY } from "@/lib/auth-constants";
 
 export async function getStoredCookie(): Promise<string | null> {
   const cookieStore = await cookies();
