@@ -2,16 +2,15 @@
 
 import { useState, useCallback, useEffect, useMemo, useRef } from "react"
 import { toast } from "sonner"
-import { motion } from "framer-motion"
-import { ScrollArea } from "@/components/ui/scroll-area"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  Play, Send, RotateCcw, CheckCircle2, XCircle,
-  Loader2, AlertTriangle, Clock, Check, Hash, Cpu,
-  ListChecks, ToggleLeft, Circle, Save
-} from "lucide-react"
 import { CodeEditor } from "@/components/code-editor"
+import {
+  ResizablePanelGroup,
+  ResizablePanel,
+  ResizableHandle,
+} from "@/components/ui/resizable"
+
+// ─── Types ───────────────────────────────────────────────────────────
 
 interface Question {
   quesId: string
@@ -62,19 +61,22 @@ interface WorkspaceViewProps {
   classId: string
   workAnswerId: string
   cpi: string
+  courseName: string
   detail: WorkDetail | null
   loading: boolean
   error: string
 }
 
+// ─── Constants ───────────────────────────────────────────────────────
+
 const EMPTY_QUESTIONS: Question[] = []
 
 const STATUS_MAP: Record<number, { label: string; color: string }> = {
-  0: { label: "Partial", color: "text-amber-500" },
-  1: { label: "Accepted", color: "text-emerald-500" },
+  0: { label: "Partial", color: "text-amber-600" },
+  1: { label: "Accepted", color: "text-emerald-600" },
   2: { label: "Wrong Answer", color: "text-red-500" },
   3: { label: "Runtime Error", color: "text-red-500" },
-  4: { label: "Time Limit Exceeded", color: "text-orange-500" },
+  4: { label: "Time Limit Exceeded", color: "text-amber-600" },
   6: { label: "Compile Error", color: "text-red-500" },
   8: { label: "Server Timeout", color: "text-muted-foreground" },
 }
@@ -86,12 +88,14 @@ const LANG_EDITOR_MAP: Record<string, string> = {
   "19": "javascript", "20": "r",
 }
 
-const TYPE_CONFIG: Record<number, { label: string; icon: typeof Hash; color: string; bgColor: string }> = {
-  0: { label: "单选题", icon: Circle, color: "text-blue-600", bgColor: "bg-blue-50 dark:bg-blue-950/30" },
-  1: { label: "多选题", icon: ListChecks, color: "text-violet-600", bgColor: "bg-violet-50 dark:bg-violet-950/30" },
-  2: { label: "判断题", icon: ToggleLeft, color: "text-amber-600", bgColor: "bg-amber-50 dark:bg-amber-950/30" },
-  17: { label: "程序题", icon: Cpu, color: "text-emerald-600", bgColor: "bg-emerald-50 dark:bg-emerald-950/30" },
+const TYPE_LABELS: Record<number, string> = {
+  0: "单选",
+  1: "多选",
+  2: "判断",
+  17: "编程",
 }
+
+// ─── Helpers ─────────────────────────────────────────────────────────
 
 function buildProgrammingAnswer(code: string, language: number) {
   const htmlEscaped = code
@@ -147,7 +151,6 @@ function parseChoiceOptionsFromRawHtml(rawHtml: string | undefined) {
         valueHtml = clone.innerHTML?.trim() || ""
       }
 
-      // Fallback: plain text "A. text" format (preview page)
       if (!submitValue) {
         const fullText = (node as HTMLElement).textContent?.trim() || ""
         const m = fullText.match(/^([A-Z])[\.\．、\s]\s*([\s\S]*)/)
@@ -164,7 +167,6 @@ function parseChoiceOptionsFromRawHtml(rawHtml: string | undefined) {
     })
   }
 
-  // Extra: try .mark_letter li, .qtDetail li for preview pages
   if (options.length === 0) {
     container.querySelectorAll(".mark_letter li, .qtDetail li").forEach((li) => {
       const text = (li as HTMLElement).textContent?.trim() || ""
@@ -198,7 +200,6 @@ function parseChoiceOptionsFromRawHtml(rawHtml: string | undefined) {
     })
   }
 
-  // Ultimate fallback: find onclick=addChoice containers or div.answerBg
   if (options.length === 0) {
     container.querySelectorAll("div[onclick*='addChoice'], div.answerBg, div.clearfix.answerBg").forEach((el) => {
       const span = el.querySelector("span[data]")
@@ -212,7 +213,6 @@ function parseChoiceOptionsFromRawHtml(rawHtml: string | undefined) {
     })
   }
 
-  // Last resort: find span[data] with single-letter data values
   if (options.length === 0) {
     container.querySelectorAll("span[data]").forEach((span) => {
       const sv = span.getAttribute("data")?.trim() || ""
@@ -225,15 +225,31 @@ function parseChoiceOptionsFromRawHtml(rawHtml: string | undefined) {
     })
   }
 
-  if (options.length === 0) {
-    console.warn("[parseChoiceOptions] Failed to parse options from rawHtml, length:", rawHtml.length)
-  }
-
   return options
 }
 
+// ─── Panel Card wrapper ──────────────────────────────────────────────
+
+function PanelCard({ children, className = "" }: { children: React.ReactNode; className?: string }) {
+  return (
+    <div className={`h-full rounded-xl bg-card border shadow-sm overflow-hidden flex flex-col ${className}`}>
+      {children}
+    </div>
+  )
+}
+
+function PanelHeader({ children, className = "" }: { children: React.ReactNode; className?: string }) {
+  return (
+    <div className={`flex items-center justify-between px-5 py-3.5 border-b bg-card shrink-0 ${className}`}>
+      {children}
+    </div>
+  )
+}
+
+// ─── Main Component ──────────────────────────────────────────────────
+
 export function WorkspaceView({
-  workId, workTitle, courseId, classId, workAnswerId, cpi,
+  workId, workTitle, courseId, classId, workAnswerId, cpi, courseName,
   detail, loading, error,
 }: WorkspaceViewProps) {
   const [codeMap, setCodeMap] = useState<Record<string, string>>({})
@@ -247,6 +263,12 @@ export function WorkspaceView({
   const questionRefs = useRef<Record<string, HTMLDivElement | null>>({})
 
   const questions = detail?.questions ?? EMPTY_QUESTIONS
+
+  // Separate programming and non-programming questions
+  const programmingQuestions = useMemo(() => questions.filter(q => q.type === 17), [questions])
+  const hasProgramming = programmingQuestions.length > 0
+  // For programming view, track which programming question is active
+  const [activeProgramIdx, setActiveProgramIdx] = useState(0)
 
   const allOptions = useMemo(() => {
     const map: Record<string, NonNullable<Question["options"]>> = {}
@@ -379,7 +401,7 @@ export function WorkspaceView({
       })
       const data = await res.json()
       setSubmitResult(data)
-      if (data.status) toast.success(isDraft ? "草稿已保存" : "提交成功！")
+      if (data.status) toast.success(isDraft ? "草稿已保存" : "提交成功")
       else toast.error(data.msg || "提交失败")
     } catch {
       setSubmitResult({ status: false, msg: "网络错误" })
@@ -398,6 +420,7 @@ export function WorkspaceView({
     return () => window.removeEventListener("keydown", handler)
   }, [handleSubmit])
 
+  // Intersection observer for scroll-based active tracking (choice mode)
   useEffect(() => {
     const observer = new IntersectionObserver(
       (entries) => {
@@ -420,14 +443,14 @@ export function WorkspaceView({
     questionRefs.current[qId]?.scrollIntoView({ behavior: "smooth", block: "start" })
   }, [])
 
+  // ─── Loading / Error / Empty ────────────────────────────────────
+
   if (loading) {
     return (
-      <div className="flex h-[calc(100vh-3.25rem)] items-center justify-center">
-        <div className="flex flex-col items-center gap-4">
-          <div className="h-16 w-16 rounded-full bg-primary/10 flex items-center justify-center">
-            <Loader2 className="h-8 w-8 animate-spin text-primary" />
-          </div>
-          <p className="text-sm text-muted-foreground font-medium">正在加载题目...</p>
+      <div className="flex h-screen items-center justify-center bg-workspace">
+        <div className="flex flex-col items-center gap-3">
+          <div className="h-5 w-5 rounded-full border-2 border-foreground/20 border-t-foreground animate-spin" />
+          <p className="text-sm text-muted-foreground">加载中...</p>
         </div>
       </div>
     )
@@ -435,20 +458,15 @@ export function WorkspaceView({
 
   if (error) {
     return (
-      <div className="flex h-[calc(100vh-3.25rem)] items-center justify-center">
-        <div className="flex flex-col items-center gap-4 text-destructive">
-          <div className="h-16 w-16 rounded-full bg-destructive/10 flex items-center justify-center">
-            <AlertTriangle className="h-8 w-8" />
-          </div>
-          <p className="text-sm font-medium">{error}</p>
-        </div>
+      <div className="flex h-screen items-center justify-center bg-workspace">
+        <p className="text-sm text-destructive">{error}</p>
       </div>
     )
   }
 
   if (!detail || questions.length === 0) {
     return (
-      <div className="flex h-[calc(100vh-3.25rem)] items-center justify-center text-muted-foreground">
+      <div className="flex h-screen items-center justify-center bg-workspace text-muted-foreground">
         <p className="text-sm">未找到题目</p>
       </div>
     )
@@ -456,222 +474,502 @@ export function WorkspaceView({
 
   const answeredCount = questions.filter(isAnswered).length
 
+  // Decide layout: if there are programming questions, use programming layout
+  // Otherwise use scrollable choice/exam layout
+  const activeProgQ = programmingQuestions[activeProgramIdx] || programmingQuestions[0]
+
   return (
-    <div className="flex h-[calc(100vh-3.25rem)] flex-col">
-      {/* Top Action Bar */}
-      <div className="flex items-center justify-between border-b bg-background px-6 py-2.5 shrink-0">
+    <div className="flex h-screen flex-col bg-workspace">
+      {/* ─── Top Nav Bar ─── */}
+      <div className="flex items-center justify-between px-6 h-16 shrink-0 border-b bg-card">
         <div className="flex items-center gap-3 min-w-0">
-          <h1 className="text-sm font-semibold truncate text-primary">{workTitle}</h1>
-          <Badge variant="outline" className="shrink-0 text-xs">
-            {answeredCount}/{questions.length} 已答
-          </Badge>
+          <a
+            href={`/course/${courseId}?${new URLSearchParams({ clazzId: classId, cpi, name: courseName }).toString()}`}
+            className="text-base text-muted-foreground hover:text-foreground transition-colors shrink-0"
+          >
+            &larr; 返回
+          </a>
+          <span className="text-muted-foreground/30">|</span>
+          <span className="text-base font-medium truncate">{workTitle}</span>
+          <span className="text-sm text-muted-foreground shrink-0 tabular-nums">
+            ({answeredCount}/{questions.length})
+          </span>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0">
           <Button
-            variant="outline" size="sm"
-            className="gap-1.5 text-xs font-medium"
+            variant="outline" size="default"
+            className="text-sm h-10 px-5"
             onClick={() => handleSubmit(true)}
             disabled={submitting}
           >
-            <Save className="h-3.5 w-3.5" />
-            暂时保存
+            保存草稿
           </Button>
           <Button
-            size="sm"
-            className="gap-1.5 text-xs font-medium bg-primary hover:bg-primary/90 text-primary-foreground shadow-sm"
+            size="default"
+            className="text-sm h-10 px-6"
             onClick={() => handleSubmit(false)}
             disabled={submitting}
           >
-            {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-            提交
+            {submitting ? "提交中..." : "提交作业"}
           </Button>
         </div>
       </div>
 
       {/* Submit result banner */}
       {submitResult && (
-        <div className={`flex items-center gap-2 px-6 py-2 text-sm font-medium border-b ${
-          submitResult.status ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-400" : "bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-400"
+        <div className={`flex items-center px-5 py-2 text-sm font-medium ${
+          submitResult.status ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/20 dark:text-emerald-400" : "bg-red-50 text-red-700 dark:bg-red-950/20 dark:text-red-400"
         }`}>
-          {submitResult.status ? <CheckCircle2 className="h-4 w-4" /> : <XCircle className="h-4 w-4" />}
           {submitResult.status ? "提交成功" : submitResult.msg || "提交失败"}
         </div>
       )}
 
-      {/* Main Content: Questions + Sidebar */}
-      <div className="flex flex-1 overflow-hidden">
-        {/* Questions List */}
-        <ScrollArea className="flex-1">
-          <div className="max-w-4xl mx-auto px-6 py-6 pb-32">
-            {questions.map((q, idx) => {
-              const isChoice = q.type === 0 || q.type === 1 || q.type === 2
-              const isProgramming = q.type === 17
-              const opts = allOptions[q.quesId] || []
-              const tc = TYPE_CONFIG[q.type] || { label: q.typeName, icon: Hash, color: "text-muted-foreground", bgColor: "bg-muted" }
+      {/* ─── Main Workspace ─── */}
+      {hasProgramming ? (
+        <div className="flex-1 p-1.5 overflow-hidden">
+          {/* If multiple programming questions, show tabs */}
+          {programmingQuestions.length > 1 && (
+            <div className="flex items-center gap-1 pb-2 overflow-x-auto">
+              {programmingQuestions.map((q, i) => {
+                const globalIdx = questions.indexOf(q)
+                const answered = isAnswered(q)
+                const active = i === activeProgramIdx
+                return (
+                  <button
+                    key={q.quesId}
+                    onClick={() => setActiveProgramIdx(i)}
+                    className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium transition-all shrink-0 ${
+                      active
+                        ? "bg-card text-foreground shadow-sm border"
+                        : "text-muted-foreground hover:text-foreground hover:bg-card/60"
+                    }`}
+                  >
+                    <span className={`h-1.5 w-1.5 rounded-full ${answered ? "bg-emerald-500" : "bg-border"}`} />
+                    第 {globalIdx + 1} 题
+                  </button>
+                )
+              })}
+            </div>
+          )}
 
-              return (
-                <div
-                  key={q.quesId}
-                  ref={(el) => { questionRefs.current[q.quesId] = el }}
-                  data-qid={q.quesId}
-                  className="mb-8 scroll-mt-16"
-                >
-                  {/* Question Header */}
-                  <div className="flex items-start gap-3 mb-3">
-                    <span className="text-base font-bold text-foreground leading-relaxed shrink-0">
-                      {idx + 1}.
-                    </span>
-                    <div className="flex-1 min-w-0">
-                      <span className={`inline-flex text-xs font-medium px-1.5 py-0.5 rounded ${tc.color} ${tc.bgColor} mr-2`}>
-                        {q.typeName || tc.label}
-                        {q.type === 1 && "（多选）"}
-                      </span>
-                      <div
-                        className="inline prose prose-sm dark:prose-invert max-w-none [&_img]:max-w-full [&_img]:rounded-lg [&_pre]:bg-muted [&_pre]:p-3 [&_pre]:rounded-lg [&_p]:inline [&_p]:leading-relaxed leading-relaxed"
-                        dangerouslySetInnerHTML={{ __html: q.title }}
-                      />
-                    </div>
-                  </div>
-
-                  {/* Choice Options */}
-                  {isChoice && (
-                    <div className="ml-7 space-y-1.5">
-                      {opts.map((opt) => {
-                        const selected = getChoice(q.quesId).includes(opt.submitValue)
-                        return (
-                          <button
-                            key={`${q.quesId}-${opt.submitValue}`}
-                            type="button"
-                            onClick={() => toggleChoice(q, opt.submitValue)}
-                            className={`group flex items-start gap-3 w-full text-left rounded-lg px-3.5 py-2.5 transition-all duration-150 border ${
-                              selected
-                                ? "border-primary bg-primary/5 shadow-sm"
-                                : "border-transparent hover:bg-muted/50"
-                            }`}
-                          >
-                            <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold mt-0.5 transition-all duration-150 ${
-                              selected
-                                ? "bg-primary text-primary-foreground shadow-md shadow-primary/30"
-                                : "bg-muted text-muted-foreground group-hover:bg-primary/10 group-hover:text-primary"
-                            }`}>
-                              {selected ? <Check className="h-3 w-3" strokeWidth={3} /> : opt.displayKey}
-                            </span>
-                            <span
-                              className="text-sm leading-relaxed pt-0.5 [&_p]:inline [&_p]:m-0"
-                              dangerouslySetInnerHTML={{ __html: opt.valueHtml || opt.submitValue }}
-                            />
-                          </button>
-                        )
-                      })}
-                      {opts.length === 0 && (
-                        <p className="text-xs text-muted-foreground py-2 ml-1">选项数据未能解析</p>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Programming Question */}
-                  {isProgramming && (
-                    <div className="ml-7 mt-3">
-                      <div className="rounded-xl border overflow-hidden bg-card">
-                        <div className="flex items-center justify-between px-3 py-2 bg-muted/30 border-b">
-                          <div className="flex items-center gap-2">
-                            <select
-                              className="h-7 text-xs bg-background border rounded-lg px-2.5 cursor-pointer hover:border-primary/30 transition-colors"
-                              value={getLang(q.quesId)}
-                              onChange={(e) => setLang(q.quesId, e.target.value)}
-                            >
-                              {(q.languageOptions || [
-                                { code: "22", name: "Python 3.12" },
-                                { code: "16", name: "Python 3.6" },
-                                { code: "1", name: "C/C++" },
-                                { code: "3", name: "Java" },
-                                { code: "19", name: "JavaScript" },
-                              ]).map((opt) => (
-                                <option key={opt.code} value={opt.code}>{opt.name}</option>
-                              ))}
-                            </select>
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            <Button
-                              variant="ghost" size="icon-xs"
-                              className="text-muted-foreground hover:text-foreground"
-                              onClick={() => setCode(q.quesId, "")}
-                            >
-                              <RotateCcw className="h-3.5 w-3.5" />
-                            </Button>
-                            <Button
-                              variant="secondary" size="sm"
-                              className="h-7 gap-1.5 text-xs font-medium"
-                              onClick={() => handleRun(q)}
-                              disabled={runningId === q.quesId}
-                            >
-                              {runningId === q.quesId ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
-                              运行测试
-                            </Button>
-                          </div>
-                        </div>
-                        <div className="h-[350px]">
-                          <CodeEditor
-                            language={LANG_EDITOR_MAP[getLang(q.quesId)] || "python"}
-                            theme="vs-dark"
-                            value={getCode(q.quesId)}
-                            onChange={(val) => setCode(q.quesId, val || "")}
-                          />
-                        </div>
-                        {/* Run Result */}
-                        {(runningId === q.quesId || runResults[q.quesId]) && (
-                          <div className="border-t p-4 bg-muted/20">
-                            {runningId === q.quesId ? (
-                              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                                <Loader2 className="h-4 w-4 animate-spin text-primary" />
-                                正在运行...
-                              </div>
-                            ) : runResults[q.quesId] ? (
-                              <RunResultView data={runResults[q.quesId]} />
-                            ) : null}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Other types */}
-                  {!isChoice && !isProgramming && (
-                    <div className="ml-7 py-4 text-sm text-muted-foreground">
-                      暂不支持此题型（{q.typeName || `type=${q.type}`}）
-                    </div>
-                  )}
-
-                  {/* Separator */}
-                  {idx < questions.length - 1 && (
-                    <div className="mt-6 border-b" />
-                  )}
-                </div>
-              )
-            })}
+          <div className={`${programmingQuestions.length > 1 ? "h-[calc(100%-2.5rem)]" : "h-full"}`}>
+            <ProgrammingLayout
+              question={activeProgQ}
+              globalIdx={questions.indexOf(activeProgQ)}
+              getCode={getCode}
+              setCode={setCode}
+              getLang={getLang}
+              setLang={setLang}
+              handleRun={handleRun}
+              runningId={runningId}
+              runResults={runResults}
+            />
           </div>
-        </ScrollArea>
+        </div>
+      ) : (
+        <div className="flex-1 p-1.5 overflow-hidden">
+          <ChoiceScrollLayout
+            questions={questions}
+            allOptions={allOptions}
+            getChoice={getChoice}
+            toggleChoice={toggleChoice}
+            isAnswered={isAnswered}
+            activeQId={activeQId}
+            questionRefs={questionRefs}
+            scrollToQuestion={scrollToQuestion}
+          />
+        </div>
+      )}
+    </div>
+  )
+}
 
-        {/* Right Sidebar */}
-        <div className="w-56 shrink-0 border-l bg-muted/20 overflow-y-auto">
-          <div className="sticky top-0 p-4">
-            <div className="mb-4">
-              <h3 className="text-xs font-semibold text-muted-foreground mb-1">
-                {questions[0]?.typeName ? `一. ${questions[0].typeName}` : "答题卡"}
-              </h3>
-              <p className="text-xs text-muted-foreground">
-                {answeredCount}/{questions.length} 已完成
-              </p>
-              <div className="mt-2 h-1.5 rounded-full bg-muted overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-primary transition-all duration-500"
-                  style={{ width: `${questions.length > 0 ? (answeredCount / questions.length) * 100 : 0}%` }}
+// ─── Custom Vertical Splitter ────────────────────────────────────────
+
+function VerticalSplit({
+  topDefault = 62,
+  topMin = 20,
+  topMax = 85,
+  gap = 0,
+  topContent,
+  bottomContent,
+}: {
+  topDefault?: number
+  topMin?: number
+  topMax?: number
+  gap?: number
+  topContent: React.ReactNode
+  bottomContent: React.ReactNode
+}) {
+  const containerRef = useRef<HTMLDivElement>(null)
+  const [topPct, setTopPct] = useState(topDefault)
+  const dragging = useRef(false)
+
+  const onMouseDown = useCallback((e: React.MouseEvent) => {
+    e.preventDefault()
+    dragging.current = true
+    const startY = e.clientY
+    const startPct = topPct
+
+    const onMouseMove = (ev: MouseEvent) => {
+      if (!containerRef.current || !dragging.current) return
+      const rect = containerRef.current.getBoundingClientRect()
+      const dy = ev.clientY - startY
+      const newPct = Math.min(topMax, Math.max(topMin, startPct + (dy / rect.height) * 100))
+      setTopPct(newPct)
+    }
+
+    const onMouseUp = () => {
+      dragging.current = false
+      document.removeEventListener("mousemove", onMouseMove)
+      document.removeEventListener("mouseup", onMouseUp)
+      document.body.style.cursor = ""
+      document.body.style.userSelect = ""
+    }
+
+    document.body.style.cursor = "row-resize"
+    document.body.style.userSelect = "none"
+    document.addEventListener("mousemove", onMouseMove)
+    document.addEventListener("mouseup", onMouseUp)
+  }, [topPct, topMin, topMax])
+
+  return (
+    <div ref={containerRef} className="flex flex-col h-full w-full" style={{ gap }}>
+      <div className="overflow-hidden" style={{ height: `${topPct}%`, minHeight: 0 }}>
+        {topContent}
+      </div>
+      {/* Drag handle */}
+      <div
+        className="shrink-0 flex items-center justify-center cursor-row-resize group z-10 select-none"
+        style={{ height: 6, marginTop: -3, marginBottom: -3 }}
+        onMouseDown={onMouseDown}
+      >
+        <div className="w-10 h-1 rounded-full bg-border group-hover:bg-foreground/30 transition-colors" />
+      </div>
+      <div className="overflow-hidden flex-1" style={{ minHeight: 0 }}>
+        {bottomContent}
+      </div>
+    </div>
+  )
+}
+
+// ─── Programming Layout (LeetCode 3-panel) ──────────────────────────
+
+function ProgrammingLayout({
+  question, globalIdx, getCode, setCode, getLang, setLang,
+  handleRun, runningId, runResults,
+}: {
+  question: Question
+  globalIdx: number
+  getCode: (qId: string) => string
+  setCode: (qId: string, code: string) => void
+  getLang: (qId: string) => string
+  setLang: (qId: string, lang: string) => void
+  handleRun: (q: Question) => void
+  runningId: string | null
+  runResults: Record<string, RunResultData>
+}) {
+  const [debugTab, setDebugTab] = useState<"cases" | "results">("cases")
+  const hasResult = !!runResults[question.quesId]
+  const isRunning = runningId === question.quesId
+
+  // Auto-switch to results tab when run completes
+  useEffect(() => {
+    if (hasResult) setDebugTab("results")
+  }, [hasResult])
+
+  return (
+    <ResizablePanelGroup direction="horizontal" className="h-full gap-1">
+      {/* ── Left: Problem Description ── */}
+      <ResizablePanel defaultSize={42} minSize={25}>
+        <PanelCard>
+          {/* LeetCode-style tab header */}
+          <div className="flex items-center gap-1 px-4 pt-3 pb-0 shrink-0">
+            <span className="text-sm font-medium px-3 py-1.5 rounded-t-lg bg-muted/60 text-foreground border-b-2 border-foreground">
+              题目描述
+            </span>
+          </div>
+          <div className="flex-1 overflow-y-auto px-6 py-5">
+            <h2 className="text-lg font-bold mb-4">
+              {globalIdx + 1}. {(question.typeName || "编程题")}
+            </h2>
+            <div
+              className="prose prose-sm dark:prose-invert max-w-none [&_img]:max-w-full [&_img]:rounded-lg [&_pre]:bg-muted [&_pre]:p-3 [&_pre]:rounded-lg leading-relaxed text-[15px]"
+              dangerouslySetInnerHTML={{ __html: question.title }}
+            />
+          </div>
+        </PanelCard>
+      </ResizablePanel>
+
+      <ResizableHandle className="w-0 bg-transparent hover:bg-transparent" />
+
+      {/* ── Right: Editor (top) + Debug (bottom), custom vertical split ── */}
+      <ResizablePanel defaultSize={58} minSize={30}>
+        <VerticalSplit
+          topDefault={62}
+          topMin={25}
+          topMax={85}
+          gap={4}
+          topContent={
+            <PanelCard>
+              {/* Editor header: language + actions */}
+              <div className="flex items-center justify-between px-4 py-2 border-b bg-card shrink-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-medium text-muted-foreground">{"</>"}</span>
+                  <span className="text-sm font-medium">代码</span>
+                  <select
+                    className="ml-2 h-7 text-xs bg-muted/50 border rounded-md px-2 cursor-pointer focus:outline-none"
+                    value={getLang(question.quesId)}
+                    onChange={(e) => setLang(question.quesId, e.target.value)}
+                  >
+                    {(question.languageOptions || [
+                      { code: "22", name: "Python 3.12" },
+                      { code: "16", name: "Python 3.6" },
+                      { code: "1", name: "C/C++" },
+                      { code: "3", name: "Java" },
+                      { code: "19", name: "JavaScript" },
+                    ]).map((opt) => (
+                      <option key={opt.code} value={opt.code}>{opt.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    variant="ghost" size="sm"
+                    className="text-xs text-muted-foreground hover:text-foreground h-7 px-2"
+                    onClick={() => setCode(question.quesId, "")}
+                  >
+                    清空
+                  </Button>
+                </div>
+              </div>
+              <div className="flex-1 min-h-0">
+                <CodeEditor
+                  language={LANG_EDITOR_MAP[getLang(question.quesId)] || "python"}
+                  theme="vs-dark"
+                  value={getCode(question.quesId)}
+                  onChange={(val) => setCode(question.quesId, val || "")}
                 />
               </div>
+              {/* Run bar at bottom of editor */}
+              <div className="flex items-center justify-end gap-2 px-4 py-2 border-t bg-card shrink-0">
+                <Button
+                  variant="outline" size="sm"
+                  className="h-8 text-sm px-4"
+                  onClick={() => handleRun(question)}
+                  disabled={isRunning}
+                >
+                  {isRunning ? (
+                    <span className="flex items-center gap-1.5">
+                      <span className="h-3 w-3 rounded-full border-2 border-current border-t-transparent animate-spin" />
+                      运行中
+                    </span>
+                  ) : (
+                    <span className="flex items-center gap-1.5">
+                      <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M4 2l10 6-10 6V2z"/></svg>
+                      运行
+                    </span>
+                  )}
+                </Button>
+              </div>
+            </PanelCard>
+          }
+          bottomContent={
+            <PanelCard>
+              {/* LeetCode-style tabs: 测试用例 / 运行结果 */}
+              <div className="flex items-center gap-0 px-4 pt-2 pb-0 border-b shrink-0">
+                <button
+                  onClick={() => setDebugTab("cases")}
+                  className={`text-sm font-medium px-3 py-2 transition-colors relative ${
+                    debugTab === "cases"
+                      ? "text-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  测试用例
+                  {debugTab === "cases" && (
+                    <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-foreground rounded-full" />
+                  )}
+                </button>
+                <button
+                  onClick={() => setDebugTab("results")}
+                  className={`text-sm font-medium px-3 py-2 transition-colors relative ${
+                    debugTab === "results"
+                      ? "text-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  运行结果
+                  {hasResult && (
+                    <span className={`ml-1.5 inline-block h-1.5 w-1.5 rounded-full ${
+                      runResults[question.quesId]?.status === 1 ? "bg-emerald-500" : "bg-amber-500"
+                    }`} />
+                  )}
+                  {debugTab === "results" && (
+                    <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-foreground rounded-full" />
+                  )}
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto p-4">
+                {debugTab === "cases" ? (
+                  <div className="space-y-3">
+                    <p className="text-xs text-muted-foreground">点击「运行」提交代码进行测试</p>
+                    <div className="rounded-lg bg-muted/40 border p-3">
+                      <p className="text-xs text-muted-foreground mb-1 font-medium">说明</p>
+                      <p className="text-sm text-foreground">代码将使用平台内置的测试用例进行评测</p>
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    {isRunning ? (
+                      <div className="flex items-center gap-2 text-sm text-muted-foreground py-2">
+                        <div className="h-4 w-4 rounded-full border-2 border-current border-t-transparent animate-spin" />
+                        正在评测...
+                      </div>
+                    ) : hasResult ? (
+                      <RunResultView data={runResults[question.quesId]} />
+                    ) : (
+                      <p className="text-sm text-muted-foreground">运行代码后查看结果</p>
+                    )}
+                  </div>
+                )}
+              </div>
+            </PanelCard>
+          }
+        />
+      </ResizablePanel>
+    </ResizablePanelGroup>
+  )
+}
+
+// ─── Choice Scroll Layout (exam paper style) ────────────────────────
+
+function ChoiceScrollLayout({
+  questions, allOptions, getChoice, toggleChoice, isAnswered,
+  activeQId, questionRefs, scrollToQuestion,
+}: {
+  questions: Question[]
+  allOptions: Record<string, NonNullable<Question["options"]>>
+  getChoice: (qId: string) => string
+  toggleChoice: (q: Question, sv: string) => void
+  isAnswered: (q: Question) => boolean
+  activeQId: string | null
+  questionRefs: React.MutableRefObject<Record<string, HTMLDivElement | null>>
+  scrollToQuestion: (qId: string) => void
+}) {
+  const answeredCount = questions.filter(isAnswered).length
+
+  return (
+    <ResizablePanelGroup direction="horizontal" className="h-full gap-1">
+      {/* Left: Scrollable question list */}
+      <ResizablePanel defaultSize={78} minSize={55}>
+        <PanelCard>
+          <div className="flex-1 overflow-y-auto">
+            <div className="max-w-3xl mx-auto px-8 py-8 pb-32">
+              {questions.map((q, idx) => {
+                const isChoice = q.type === 0 || q.type === 1 || q.type === 2
+                const opts = allOptions[q.quesId] || []
+                const typeLabel = TYPE_LABELS[q.type] || q.typeName
+
+                return (
+                  <div
+                    key={q.quesId}
+                    ref={(el) => { questionRefs.current[q.quesId] = el }}
+                    data-qid={q.quesId}
+                    className="mb-12 scroll-mt-8"
+                  >
+                    {/* Question Header */}
+                    <div className="flex items-start gap-3 mb-5">
+                      <span className="text-base font-semibold text-foreground shrink-0 mt-0.5 tabular-nums">
+                        {idx + 1}.
+                      </span>
+                      <div className="flex-1 min-w-0">
+                        <span className="text-xs text-muted-foreground font-medium mr-2 uppercase tracking-wide">
+                          {typeLabel}
+                          {q.type === 1 && " (多选)"}
+                        </span>
+                        <div
+                          className="inline prose prose-sm dark:prose-invert max-w-none [&_img]:max-w-full [&_img]:rounded-lg [&_pre]:bg-muted [&_pre]:p-3 [&_pre]:rounded-lg [&_p]:inline [&_p]:leading-relaxed leading-relaxed text-[15px]"
+                          dangerouslySetInnerHTML={{ __html: q.title }}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Options */}
+                    {isChoice && (
+                      <div className="ml-8 space-y-2">
+                        {opts.map((opt) => {
+                          const selected = getChoice(q.quesId).includes(opt.submitValue)
+                          return (
+                            <button
+                              key={`${q.quesId}-${opt.submitValue}`}
+                              type="button"
+                              onClick={() => toggleChoice(q, opt.submitValue)}
+                              className={`group flex items-start gap-3.5 w-full text-left rounded-xl px-4 py-3.5 transition-all border ${
+                                selected
+                                  ? "border-foreground/20 bg-foreground/[0.03]"
+                                  : "border-transparent hover:bg-muted/50"
+                              }`}
+                            >
+                              <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-medium mt-0.5 transition-all ${
+                                selected
+                                  ? "bg-foreground text-background"
+                                  : "border border-border text-muted-foreground group-hover:border-foreground/30"
+                              }`}>
+                                {selected ? (
+                                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+                                    <path d="M3 8L6.5 11.5L13 4.5" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>
+                                  </svg>
+                                ) : opt.displayKey}
+                              </span>
+                              <span
+                                className="text-[15px] leading-relaxed pt-0.5 [&_p]:inline [&_p]:m-0"
+                                dangerouslySetInnerHTML={{ __html: opt.valueHtml || opt.submitValue }}
+                              />
+                            </button>
+                          )
+                        })}
+                        {opts.length === 0 && (
+                          <p className="text-sm text-muted-foreground py-4">选项数据未能解析</p>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Unsupported */}
+                    {!isChoice && q.type !== 17 && (
+                      <div className="ml-8 py-4 text-sm text-muted-foreground">
+                        暂不支持此题型（{q.typeName || `type=${q.type}`}）
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        </PanelCard>
+      </ResizablePanel>
+
+      <ResizableHandle className="w-0 bg-transparent hover:bg-transparent" />
+
+      {/* Right: Answer card */}
+      <ResizablePanel defaultSize={22} minSize={15}>
+        <PanelCard>
+          <PanelHeader>
+            <span className="text-base font-medium">答题卡</span>
+            <span className="text-sm text-muted-foreground tabular-nums">
+              {answeredCount}/{questions.length}
+            </span>
+          </PanelHeader>
+          <div className="flex-1 overflow-y-auto p-5">
+            <div className="h-1.5 rounded-full bg-muted overflow-hidden mb-6">
+              <div
+                className="h-full rounded-full bg-foreground transition-all duration-500"
+                style={{ width: `${questions.length > 0 ? (answeredCount / questions.length) * 100 : 0}%` }}
+              />
             </div>
 
-            <div className="grid grid-cols-5 gap-1.5">
-              {questions.map((q, idx) => {
+            <div className="grid grid-cols-5 gap-2.5">
+              {questions.map((q, i) => {
                 const answered = isAnswered(q)
                 const isActive = activeQId === q.quesId
                 return (
@@ -679,49 +977,47 @@ export function WorkspaceView({
                     key={q.quesId}
                     type="button"
                     onClick={() => scrollToQuestion(q.quesId)}
-                    className={`flex h-8 w-8 items-center justify-center rounded-lg text-xs font-semibold transition-all duration-150 ${
+                    className={`flex h-10 w-10 items-center justify-center rounded-lg text-sm font-medium transition-all ${
                       isActive
-                        ? "bg-primary text-primary-foreground shadow-md shadow-primary/30 scale-110"
+                        ? "bg-foreground text-background shadow-sm"
                         : answered
-                          ? "bg-primary/15 text-primary hover:bg-primary/25"
-                          : "bg-background border text-muted-foreground hover:border-primary/30 hover:text-foreground"
+                          ? "bg-foreground/10 text-foreground hover:bg-foreground/15"
+                          : "text-muted-foreground hover:bg-muted border border-border/50"
                     }`}
                   >
-                    {idx + 1}
+                    {i + 1}
                   </button>
                 )
               })}
             </div>
 
-            <div className="mt-5 space-y-2 text-xs text-muted-foreground">
-              <div className="flex items-center gap-2">
-                <span className="h-3 w-3 rounded bg-primary/15 border border-primary/30" />
+            <div className="mt-8 pt-5 border-t space-y-3">
+              <div className="flex items-center gap-2.5 text-sm text-muted-foreground">
+                <span className="h-3.5 w-3.5 rounded bg-foreground/10" />
                 已作答
               </div>
-              <div className="flex items-center gap-2">
-                <span className="h-3 w-3 rounded bg-background border" />
+              <div className="flex items-center gap-2.5 text-sm text-muted-foreground">
+                <span className="h-3.5 w-3.5 rounded border border-border/50" />
                 未作答
               </div>
-              <div className="flex items-center gap-2">
-                <span className="h-3 w-3 rounded bg-primary shadow-sm" />
-                当前题目
+              <div className="flex items-center gap-2.5 text-sm text-muted-foreground">
+                <span className="h-3.5 w-3.5 rounded bg-foreground" />
+                当前
               </div>
             </div>
 
-            <div className="mt-6 pt-4 border-t space-y-2">
-              <p className="text-[10px] text-muted-foreground">
-                <kbd className="rounded border bg-muted px-1 py-0.5 font-mono">Ctrl+S</kbd> 暂时保存
-              </p>
-              <p className="text-[10px] text-muted-foreground">
-                <kbd className="rounded border bg-muted px-1 py-0.5 font-mono">Ctrl+Shift+Enter</kbd> 提交
-              </p>
+            <div className="mt-8 pt-5 border-t space-y-2.5 text-xs text-muted-foreground">
+              <p><kbd className="rounded border bg-muted px-1.5 py-0.5 font-mono">Ctrl+S</kbd> 保存</p>
+              <p><kbd className="rounded border bg-muted px-1.5 py-0.5 font-mono">Ctrl+Shift+Enter</kbd> 提交</p>
             </div>
           </div>
-        </div>
-      </div>
-    </div>
+        </PanelCard>
+      </ResizablePanel>
+    </ResizablePanelGroup>
   )
 }
+
+// ─── Run Result ──────────────────────────────────────────────────────
 
 function RunResultView({ data }: { data: RunResultData }) {
   const st = STATUS_MAP[data.status] || { label: `Status ${data.status}`, color: "text-muted-foreground" }
@@ -730,27 +1026,24 @@ function RunResultView({ data }: { data: RunResultData }) {
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
-        <div className={`flex items-center gap-2 font-bold text-sm ${st.color}`}>
-          {data.status === 1 ? <CheckCircle2 className="h-4 w-4" /> : <XCircle className="h-4 w-4" />}
-          {st.label}
-        </div>
-        <span className="text-xs text-muted-foreground font-mono">{data.right}/{total} passed</span>
+        <span className={`text-sm font-semibold ${st.color}`}>{st.label}</span>
+        <span className="text-sm text-muted-foreground font-mono tabular-nums">{data.right}/{total} passed</span>
       </div>
       {data.errorDetails?.length > 0 && (
-        <div className="space-y-1">
+        <div className="space-y-1.5">
           {data.errorDetails.map((d, i) => (
             <div
               key={i}
-              className={`flex items-center gap-2 text-xs rounded-md px-2.5 py-1.5 ${
+              className={`flex items-center gap-2 text-sm rounded-lg px-3 py-2.5 ${
                 d.isPassed
                   ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/20 dark:text-emerald-400"
                   : "bg-red-50 text-red-700 dark:bg-red-950/20 dark:text-red-400"
               }`}
             >
-              {d.isPassed ? <CheckCircle2 className="h-3 w-3 shrink-0" /> : <XCircle className="h-3 w-3 shrink-0" />}
+              <span className={`h-2 w-2 rounded-full shrink-0 ${d.isPassed ? "bg-emerald-500" : "bg-red-500"}`} />
               <span className="flex-1 font-medium">测试点 {d.index}/{d.total}: {d.message}</span>
               {data.results?.[i] && (
-                <span className="text-[10px] text-muted-foreground font-mono shrink-0">
+                <span className="text-xs text-muted-foreground font-mono shrink-0 tabular-nums">
                   {data.results[i].utime}ms
                 </span>
               )}

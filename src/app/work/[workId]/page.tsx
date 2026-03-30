@@ -2,8 +2,6 @@
 
 import { Suspense, useEffect, useState, useCallback } from "react"
 import { useRouter, useParams, useSearchParams } from "next/navigation"
-import { Loader2 } from "lucide-react"
-import { SiteHeader } from "@/components/site-header"
 import { WorkspaceView } from "@/components/workspace"
 
 interface Question {
@@ -41,8 +39,8 @@ interface WorkDetail {
 export default function WorkPageWrapper() {
   return (
     <Suspense fallback={
-      <div className="flex min-h-screen items-center justify-center">
-        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+      <div className="flex h-screen items-center justify-center bg-workspace">
+        <div className="h-5 w-5 rounded-full border-2 border-muted-foreground border-t-transparent animate-spin" />
       </div>
     }>
       <WorkPage />
@@ -62,6 +60,7 @@ function WorkPage() {
   const workAnswerId = searchParams.get("workAnswerId") || ""
   const cpi = searchParams.get("cpi") || ""
   const workTitle = searchParams.get("title") || "作业"
+  const courseName = searchParams.get("courseName") || "课程"
 
   const [detail, setDetail] = useState<WorkDetail | null>(null)
   const [loading, setLoading] = useState(true)
@@ -96,21 +95,17 @@ function WorkPage() {
   }, [fetchDetail])
 
   return (
-    <div className="relative flex min-h-screen flex-col bg-background">
-      <SiteHeader />
-      <main className="flex-1">
-        <WorkspaceView
-          workId={workId}
-          workTitle={workTitle}
-          courseId={courseId}
-          classId={classId}
-          workAnswerId={workAnswerId}
-          cpi={cpi}
-          detail={detail}
-          loading={loading}
-          error={error}
-        />
-      </main>
-    </div>
+    <WorkspaceView
+      workId={workId}
+      workTitle={workTitle}
+      courseId={courseId}
+      classId={classId}
+      workAnswerId={workAnswerId}
+      cpi={cpi}
+      courseName={courseName}
+      detail={detail}
+      loading={loading}
+      error={error}
+    />
   )
 }
