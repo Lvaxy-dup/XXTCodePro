@@ -9,7 +9,17 @@ import { WorkspaceView } from "@/components/workspace"
 interface Question {
   quesId: string
   type: number
+  typeName: string
   title: string
+  rawHtml?: string
+  options?: {
+    displayKey: string
+    submitValue: string
+    valueHtml: string
+  }[]
+  savedAnswer?: string
+  savedCode?: string
+  savedLanguage?: string
   languageOptions?: { code: string; name: string }[]
 }
 

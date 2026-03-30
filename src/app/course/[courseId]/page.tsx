@@ -2,13 +2,14 @@
 
 import { Suspense, useEffect, useState } from "react"
 import { useRouter, useParams, useSearchParams } from "next/navigation"
+import { motion } from "framer-motion"
 import { SiteHeader } from "@/components/site-header"
-import { Card } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   ArrowLeft, ChevronRight, Loader2, RefreshCw,
-  Clock, CheckCircle2, AlertCircle, FileText
+  Clock, CheckCircle2, AlertCircle, FileText,
+  ClipboardList, Timer
 } from "lucide-react"
 
 interface WorkItem {
@@ -24,12 +25,35 @@ export default function CourseWorksPageWrapper() {
   return (
     <Suspense fallback={
       <div className="flex min-h-screen items-center justify-center">
-        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
       </div>
     }>
       <CourseWorksPage />
     </Suspense>
   )
+}
+
+const statusConfig: Record<string, { icon: React.ReactNode; color: string; bg: string }> = {
+  "待做": {
+    icon: <Clock className="h-3.5 w-3.5" />,
+    color: "text-amber-600 dark:text-amber-400",
+    bg: "bg-amber-50 border-amber-200 dark:bg-amber-950/20 dark:border-amber-800/30",
+  },
+  "未交": {
+    icon: <Timer className="h-3.5 w-3.5" />,
+    color: "text-amber-600 dark:text-amber-400",
+    bg: "bg-amber-50 border-amber-200 dark:bg-amber-950/20 dark:border-amber-800/30",
+  },
+  "已完成": {
+    icon: <CheckCircle2 className="h-3.5 w-3.5" />,
+    color: "text-emerald-600 dark:text-emerald-400",
+    bg: "bg-emerald-50 border-emerald-200 dark:bg-emerald-950/20 dark:border-emerald-800/30",
+  },
+  "已过期": {
+    icon: <AlertCircle className="h-3.5 w-3.5" />,
+    color: "text-red-600 dark:text-red-400",
+    bg: "bg-red-50 border-red-200 dark:bg-red-950/20 dark:border-red-800/30",
+  },
 }
 
 function CourseWorksPage() {
@@ -85,35 +109,46 @@ function CourseWorksPage() {
     router.push(`/work/${work.workId}?${qs}`)
   }
 
-  const statusConfig: Record<string, { icon: React.ReactNode; color: string }> = {
-    "待做": { icon: <Clock className="h-3.5 w-3.5" />, color: "text-yellow-600 bg-yellow-50 border-yellow-200 dark:bg-yellow-950/20" },
-    "未交": { icon: <Clock className="h-3.5 w-3.5" />, color: "text-yellow-600 bg-yellow-50 border-yellow-200 dark:bg-yellow-950/20" },
-    "已完成": { icon: <CheckCircle2 className="h-3.5 w-3.5" />, color: "text-green-600 bg-green-50 border-green-200 dark:bg-green-950/20" },
-    "已过期": { icon: <AlertCircle className="h-3.5 w-3.5" />, color: "text-red-600 bg-red-50 border-red-200 dark:bg-red-950/20" },
-  }
+  const pendingCount = works.filter((w) => w.status === "待做" || w.status === "未交").length
+  const doneCount = works.filter((w) => w.status === "已完成").length
 
   return (
     <div className="relative flex min-h-screen flex-col bg-background">
       <SiteHeader />
       <main className="flex-1">
         <div className="container mx-auto max-w-5xl px-4 py-8">
-          {/* Header */}
-          <div className="mb-8">
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.4 }}
+          >
             <Button
               variant="ghost"
               size="sm"
-              className="mb-4 -ml-2 gap-1 text-muted-foreground hover:text-foreground"
+              className="mb-4 -ml-2 gap-1.5 text-muted-foreground hover:text-foreground"
               onClick={() => router.push("/dashboard")}
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               返回课程列表
             </Button>
-            <div className="flex items-center justify-between">
+
+            <div className="flex items-start justify-between mb-6">
               <div>
-                <h1 className="text-2xl font-bold tracking-tight">{courseName}</h1>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  共 {works.length} 个作业
-                </p>
+                <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
+                  <ClipboardList className="h-6 w-6 text-primary" />
+                  {courseName}
+                </h1>
+                <div className="mt-2 flex items-center gap-3 text-sm text-muted-foreground">
+                  <span>共 {works.length} 个作业</span>
+                  {works.length > 0 && (
+                    <>
+                      <span className="h-1 w-1 rounded-full bg-muted-foreground/30" />
+                      <span className="text-amber-600 dark:text-amber-400">{pendingCount} 待完成</span>
+                      <span className="h-1 w-1 rounded-full bg-muted-foreground/30" />
+                      <span className="text-emerald-600 dark:text-emerald-400">{doneCount} 已完成</span>
+                    </>
+                  )}
+                </div>
               </div>
               <Button
                 variant="outline"
@@ -126,67 +161,79 @@ function CourseWorksPage() {
                 刷新
               </Button>
             </div>
-          </div>
+          </motion.div>
 
-          {/* Loading */}
           {loading && works.length === 0 && (
-            <div className="flex flex-col items-center justify-center py-20 text-muted-foreground">
-              <Loader2 className="h-8 w-8 animate-spin mb-4" />
-              <p className="text-sm">正在加载作业列表...</p>
+            <div className="flex flex-col items-center justify-center py-24 text-muted-foreground">
+              <div className="h-16 w-16 rounded-full bg-primary/10 flex items-center justify-center">
+                <Loader2 className="h-8 w-8 animate-spin text-primary" />
+              </div>
+              <p className="text-sm mt-4 font-medium">正在加载作业列表...</p>
             </div>
           )}
 
-          {/* Error */}
           {error && (
-            <div className="rounded-lg border border-destructive/50 bg-destructive/5 p-4 text-sm text-destructive">
+            <motion.div
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive"
+            >
               {error}
-            </div>
+            </motion.div>
           )}
 
-          {/* Empty */}
           {!loading && !error && works.length === 0 && (
-            <div className="flex flex-col items-center justify-center py-20 text-muted-foreground">
-              <FileText className="h-10 w-10 mb-4 opacity-50" />
-              <p>暂无作业</p>
+            <div className="flex flex-col items-center justify-center py-24 text-muted-foreground">
+              <div className="h-16 w-16 rounded-full bg-muted flex items-center justify-center mb-4">
+                <FileText className="h-8 w-8 opacity-50" />
+              </div>
+              <p className="font-medium">暂无作业</p>
+              <p className="text-xs mt-1.5">本课程目前没有作业</p>
             </div>
           )}
 
-          {/* Work list */}
-          <div className="grid gap-3">
-            {works.map((work) => {
+          <div className="grid gap-2.5">
+            {works.map((work, i) => {
               const sc = statusConfig[work.status] || statusConfig["待做"]
               return (
-                <Card
+                <motion.div
                   key={work.workId}
-                  className="group cursor-pointer transition-all hover:shadow-md hover:border-primary/20 p-0"
-                  onClick={() => handleWorkClick(work)}
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.3, delay: Math.min(i * 0.03, 0.3) }}
                 >
-                  <div className="flex items-center justify-between p-4">
-                    <div className="flex items-center gap-4 min-w-0">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-muted">
+                  <div
+                    className="group cursor-pointer rounded-xl border bg-card p-4 transition-all duration-200 hover:shadow-lg hover:shadow-primary/5 hover:border-primary/20 active:scale-[0.995]"
+                    onClick={() => handleWorkClick(work)}
+                  >
+                    <div className="flex items-center gap-4">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-muted">
                         <FileText className="h-5 w-5 text-muted-foreground" />
                       </div>
-                      <div className="min-w-0">
-                        <h3 className="font-medium truncate">{work.title}</h3>
-                        <div className="mt-1 flex items-center gap-3 text-xs text-muted-foreground">
-                          {work.deadline && (
-                            <span className="flex items-center gap-1">
-                              <Clock className="h-3 w-3" />
-                              截止: {work.deadline}
-                            </span>
-                          )}
-                        </div>
+                      <div className="flex-1 min-w-0">
+                        <h3 className="font-semibold truncate group-hover:text-primary transition-colors">
+                          {work.title}
+                        </h3>
+                        {work.deadline && (
+                          <div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+                            <Clock className="h-3 w-3" />
+                            <span>{work.deadline}</span>
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-3 shrink-0">
+                        <Badge
+                          variant="outline"
+                          className={`gap-1 text-xs font-medium ${sc.color} ${sc.bg}`}
+                        >
+                          {sc.icon}
+                          {work.status}
+                        </Badge>
+                        <ChevronRight className="h-4 w-4 text-muted-foreground/50 group-hover:text-primary group-hover:translate-x-0.5 transition-all" />
                       </div>
                     </div>
-                    <div className="flex items-center gap-3 shrink-0">
-                      <Badge variant="outline" className={`gap-1 ${sc.color}`}>
-                        {sc.icon}
-                        {work.status}
-                      </Badge>
-                      <ChevronRight className="h-4 w-4 text-muted-foreground group-hover:text-foreground transition-colors" />
-                    </div>
                   </div>
-                </Card>
+                </motion.div>
               )
             })}
           </div>

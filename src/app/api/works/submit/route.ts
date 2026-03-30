@@ -13,8 +13,8 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const {
       courseId, classId, cpi, workId, workAnswerId,
-      enc_work, totalQuestionNum, standardEnc,
-      answers, saveStatus,
+      enc_work, totalQuestionNum, standardEnc, randomOptions,
+      answers, isDraft,
     } = body;
 
     if (!courseId || !classId || !workId || !workAnswerId || !enc_work || !answers) {
@@ -25,8 +25,9 @@ export async function POST(req: NextRequest) {
     const result = await client.submitWork({
       courseId, classId, cpi, workId, workAnswerId,
       enc_work, totalQuestionNum, standardEnc,
+      randomOptions: randomOptions || "false",
       answers,
-      saveStatus: saveStatus ?? 1,
+      isDraft: isDraft ?? false,
     });
 
     return NextResponse.json(result);

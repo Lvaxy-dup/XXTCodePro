@@ -29,7 +29,7 @@ export async function GET(
 
     // getWorkList handles the full navigation chain internally:
     // middle page → mooc2 student page → work list
-    const works = await client.getWorkList(courseId, clazzId, cpi, "", "", "");
+    const works = await client.getWorkList(courseId, clazzId, cpi);
 
     return NextResponse.json({ works });
   } catch (e: any) {
