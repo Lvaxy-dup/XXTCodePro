@@ -305,7 +305,11 @@ export function WorkspaceView({
     if (langMap[qId]) return langMap[qId]
     const q = questions.find((q) => q.quesId === qId)
     if (q?.savedLanguage) return q.savedLanguage
-    if (q?.languageOptions?.length) return q.languageOptions[0].code
+    if (q?.languageOptions?.length) {
+      const python3 = q.languageOptions.find((o) => o.code === "22")
+      if (python3) return python3.code
+      return q.languageOptions[0].code
+    }
     return "22"
   }, [langMap, questions])
 
