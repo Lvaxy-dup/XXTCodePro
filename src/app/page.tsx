@@ -6,6 +6,53 @@ import { Button } from "@/components/ui/button"
 
 type QrStatus = "loading" | "ready" | "scanned" | "success" | "error"
 
+const phrases = [
+  "忘不掉那个女孩",
+  "真的好累啊",
+  "今天也要加油哦",
+  "得不到的就更加爱,太容易来的就不理睬",
+]
+
+function TypingRotator() {
+  const [display, setDisplay] = useState("")
+  const [phraseIdx, setPhraseIdx] = useState(0)
+  const [isDeleting, setIsDeleting] = useState(false)
+
+  useEffect(() => {
+    const current = phrases[phraseIdx]
+
+    if (!isDeleting && display === current) {
+      // Pause before deleting
+      const t = setTimeout(() => setIsDeleting(true), 3000)
+      return () => clearTimeout(t)
+    }
+
+    if (isDeleting && display === "") {
+      // Move to next phrase
+      setIsDeleting(false)
+      setPhraseIdx((prev) => (prev + 1) % phrases.length)
+      return
+    }
+
+    const speed = isDeleting ? 50 : 100
+    const t = setTimeout(() => {
+      setDisplay(
+        isDeleting
+          ? current.slice(0, display.length - 1)
+          : current.slice(0, display.length + 1)
+      )
+    }, speed)
+    return () => clearTimeout(t)
+  }, [display, phraseIdx, isDeleting])
+
+  return (
+    <span>
+      {display}
+      <span className="animate-pulse">|</span>
+    </span>
+  )
+}
+
 export default function LoginPage() {
   const [status, setStatus] = useState<QrStatus>("loading")
   const [error, setError] = useState("")
@@ -81,29 +128,25 @@ export default function LoginPage() {
 
   return (
     <div className="min-h-screen flex items-center justify-center px-4 bg-background bg-grid">
-      <div className="w-full max-w-[760px] rounded-2xl border bg-card shadow-lg overflow-hidden">
+      <div className="w-full max-w-[900px] rounded-2xl border bg-card shadow-lg overflow-hidden">
         <div className="flex flex-col sm:flex-row">
           {/* Left: Branding */}
-          <div className="flex-1 flex flex-col items-center justify-center p-10 sm:p-12">
-            <h1 className="text-3xl font-bold tracking-tight mb-3 shine-text">
+          <div className="flex-1 flex flex-col items-center justify-center p-12 sm:p-16">
+            <h1 className="text-4xl font-bold tracking-tight mb-4 shine-text">
               厉不厉害你超哥
             </h1>
-            <p className="text-sm text-muted-foreground mb-6">
-              XXT Code Pro · 学习通编程题增强工具
+            <p className="text-base text-muted-foreground mb-2">
+              这是一个由next.js构建的全栈项目
             </p>
-            <div className="flex items-center gap-4 text-xs text-muted-foreground/60">
-              <span>扫码登录</span>
-              <span>·</span>
-              <span>在线编程</span>
-              <span>·</span>
-              <span>一键提交</span>
+            <div className="h-8 flex items-center text-sm text-muted-foreground/80">
+              <TypingRotator />
             </div>
           </div>
 
           {/* Right: QR Code */}
-          <div className="sm:w-[300px] shrink-0 flex flex-col items-center justify-center p-8 sm:p-10 border-t sm:border-t-0 sm:border-l">
-            <p className="text-sm font-medium mb-4">使用学习通 APP 扫码登录</p>
-            <div className="relative w-[200px] h-[200px] flex items-center justify-center rounded-xl bg-muted/30 overflow-hidden mb-4">
+          <div className="sm:w-[360px] shrink-0 flex flex-col items-center justify-center p-10 sm:p-12 border-t sm:border-t-0 sm:border-l">
+            <p className="text-base font-medium mb-5">使用学习通 APP 扫码登录</p>
+            <div className="relative w-[240px] h-[240px] flex items-center justify-center rounded-xl bg-muted/30 overflow-hidden mb-5">
               {status === "loading" && (
                 <div className="flex flex-col items-center gap-3 text-muted-foreground">
                   <div className="h-5 w-5 rounded-full border-2 border-current border-t-transparent animate-spin" />

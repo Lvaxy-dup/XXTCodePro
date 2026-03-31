@@ -14,7 +14,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "XXT Code Pro — 学习通编程题增强工具",
+  title: "超新星 — 学习通编程题增强工具",
   description: "更好的做题体验：现代化代码编辑器，流畅的运行与提交",
 };
 

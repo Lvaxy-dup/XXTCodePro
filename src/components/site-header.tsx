@@ -36,8 +36,8 @@ export function SiteHeader() {
             className="flex items-center gap-2 hover:opacity-70 transition-opacity"
             href="/dashboard"
           >
-            <span className="font-semibold text-base tracking-tight">
-              XXT Code Pro
+            <span className="font-semibold text-base tracking-tight shine-text">
+              超新星
             </span>
           </a>
         </div>
